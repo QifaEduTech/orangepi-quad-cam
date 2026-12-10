@@ -57,10 +57,10 @@ DEFAULT_CONFIG = {
     "single_profile": "1080p60",
     "smart_switch": True,
     "cameras": [
-        {"name": "1号机 · CAM1", "url": "http://192.168.3.101:8081", "enabled": True},
-        {"name": "2号机 · CAM2", "url": "http://192.168.3.102:8081", "enabled": True},
-        {"name": "3号机 · CAM3", "url": "http://192.168.3.103:8081", "enabled": True},
-        {"name": "4号机 · CAM4", "url": "http://192.168.3.104:8081", "enabled": True},
+        {"name": "1号机 · CAM1", "url": "http://192.168.3.5:8081", "enabled": True},
+        {"name": "2号机 · CAM2", "url": "http://192.168.3.7:8081", "enabled": True},
+        {"name": "3号机 · CAM3", "url": "http://192.168.3.6:8081", "enabled": True},
+        {"name": "4号机 · CAM4", "url": "http://192.168.3.3:8081", "enabled": True},
     ],
 }
 
@@ -566,7 +566,7 @@ class ConfigDialog(QDialog):
         lay.addLayout(grid)
 
         btn_bar = QHBoxLayout()
-        btn_reset = QPushButton("恢复默认 (.101 ~ .104)")
+        btn_reset = QPushButton("恢复默认 (.5 / .7 / .6 / .3)")
         btn_reset.clicked.connect(self._reset_defaults)
         btn_bar.addWidget(btn_reset)
         btn_bar.addStretch(1)
