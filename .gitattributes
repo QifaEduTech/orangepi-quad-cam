@@ -1,0 +1,5 @@
+# 保证跨平台克隆时 Windows 批处理始终为 CRLF，Linux 脚本始终为 LF
+*.bat text eol=crlf
+*.sh  text eol=lf
+*.py  text eol=lf
+*.service text eol=lf
