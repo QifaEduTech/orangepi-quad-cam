@@ -1,0 +1,33 @@
+# Python / Virtualenv / Build
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+build/
+dist/
+*.spec
+
+# Runtime captures, recordings & local config
+desktop/captures/
+desktop/recordings/
+desktop/config.json
+*.mkv
+*.mjpg
+*.mp4
+*.jpg
+*.jpeg
+*.png
+
+# OS & Editor artifacts
+.DS_Store
+Thumbs.db
+*.log
+*.bak.*
+
+# Never commit secrets or SSH keys
+*.pem
+*.key
+*id_ed25519*
+*id_rsa*
+.env
+.env.*

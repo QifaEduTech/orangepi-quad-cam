@@ -1,0 +1,29 @@
+[Unit]
+Description=Orange Pi High-Performance Wireless Camera Server (Option A)
+After=network-online.target orangepi-cam-perf.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=orangepi
+Group=video
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=CAM_NAME=cam1
+Environment=CAM_PORT=8081
+Environment=CAM_DEVICE=auto
+Environment=CAM_PROFILE=1080p60
+Environment=CAM_ROTATE=0
+Environment=CAM_IDLE_STANDBY_S=25
+Environment=CAM_STATE_FILE=/var/lib/orangepi-cam/state.json
+EnvironmentFile=-/etc/orangepi-cam.env
+ExecStart=/usr/bin/python3 /opt/orangepi-cam/cam_server.py
+Restart=always
+RestartSec=2
+LimitNOFILE=4096
+CPUSchedulingPolicy=other
+Nice=-5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
