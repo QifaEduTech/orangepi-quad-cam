@@ -516,7 +516,7 @@
       <a href="#hardware">3. 硬件清单与 4 机台账</a>
       <a href="#router">4. 华为路由器配置 SOP</a>
       <a href="#orangepi">5. 香橙派自启、API 与运维</a>
-      <a href="#windows">6. Windows 四分屏手册</a>
+      <a href="#windows">6. Windows 自选分屏手册</a>
       <a href="#pitfalls">7. 8 大实战踩坑宝典</a>
       <a href="#files">8. 项目目录与 AI 交接</a>
     </nav>
@@ -524,7 +524,7 @@
     <div class="sidebar-footer">
       <button class="btn" id="btn-theme">☀️ 切换浅色 / 深色主题</button>
       <button class="btn" onclick="window.print()">🖨️ 打印 / 导出 PDF</button>
-      <a class="btn primary" href="console/index.html" target="_blank">📺 打开四分屏控制台</a>
+      <a class="btn primary" href="console/index.html" target="_blank">📺 打开监控控制台</a>
     </div>
   </aside>
 
@@ -664,9 +664,9 @@
           </p>
         </div>
         <div class="card">
-          <h4><span class="pill ok">第 3 步</span> 双击启动四分屏大屏</h4>
+          <h4><span class="pill ok">第 3 步</span> 启动控制台并选择机位</h4>
           <p style="font-size:13px;color:var(--muted);margin:0;">
-            把 <code>console/</code> 文件夹拷到 Windows 桌面，双击 <b><code>启动四分屏监控.bat</code></b> 即可无地址栏全屏启动，自动拉起 <code>.101 ~ .104</code> 四路实时画面。
+            把 <code>console/</code> 文件夹拷到 Windows 桌面，双击 <b><code>启动四分屏监控.bat</code></b>。在「节点配置」中核对实际地址，保存后勾选要同屏查看的机位。
           </p>
         </div>
       </div>
@@ -966,22 +966,25 @@
     <!-- 6. Windows Console -->
     <section id="windows">
       <div class="sec-head">
-        <h3>6. Windows 四分屏控制台使用手册</h3>
+        <h3>6. Windows 网页控制台：自选分屏与添加机位</h3>
         <span class="tag">整目录拷走 console/ 双击即用</span>
       </div>
 
       <div class="card">
+        <h4>选择机位与添加新节点</h4>
+        <p>顶部只勾选 <b>1 号、3 号</b> 即可双分屏。再勾选 <b>5 号</b>，控制台会自动排成三分屏，并记住选择。</p>
+        <p>接入新节点：点击 <b>节点配置 → ＋ 添加机位</b>，填写名称和实际地址（例如 <code>http://192.168.3.105:8081</code>），勾选 <b>启用</b>，点击 <b>保存并生效</b>。新编号会出现在顶部并默认加入分屏。</p>
         <h4>快捷键速查面板</h4>
         <div class="key-grid">
-          <div class="key-card"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd><div>切对应镜头<b>单路全屏</b>（自动停其余 3 路、切 <code>1080p60</code>）</div></div>
-          <div class="key-card"><kbd>0</kbd> / <kbd>Esc</kbd><div>一键返回 <b>2×2 四分屏</b>（自动切回 <code>720p60</code>）</div></div>
+          <div class="key-card"><kbd>1</kbd> 至 <kbd>9</kbd><div>临时放大对应机位。10 号及以上直接点击画面。</div></div>
+          <div class="key-card"><kbd>0</kbd> / <kbd>Esc</kbd><div>返回<b>之前勾选的机位组合</b></div></div>
           <div class="key-card"><kbd>Space</kbd><div>单路全屏下在 <b><code>1080p60</code> ↔ <code>4k30</code></b> 间一键互切</div></div>
           <div class="key-card"><kbd>H</kbd><div>隐藏 / 显示画面上下状态浮层（纯净大屏）</div></div>
           <div class="key-card"><kbd>F</kbd><div>切换窗口真全屏</div></div>
-          <div class="key-card"><kbd>S</kbd><div>一键保存当前单路（或四路全部）高清原画抓拍</div></div>
+          <div class="key-card"><kbd>S</kbd><div>抓拍当前可见机位的原画</div></div>
         </div>
         <div class="callout warn" style="margin-top:14px;">
-          <b>旧缓存提示：</b>如果 Windows 之前打开过测试版 <code>index.html</code>（停留在 <code>10.248.65.130</code>），打开新版后点右上角 <b>「节点配置」→「恢复默认」→「保存并生效」</b> 即可一键切回 <code>192.168.3.101 ~ .104</code> 四路全开。
+          <b>地址与重置：</b>程序预设地址为 <code>192.168.3.5 / .7 / .6 / .3</code>，与示例拓扑的 <code>.101 ~ .104</code> 不同。请按实际地址修改。网页端「恢复默认」后保存会移除新增机位。
         </div>
       </div>
     </section>
@@ -1055,7 +1058,7 @@
           <div><span class="pill ok">Windows 端</span></div>
           <h5>坑 8：后台看到 4 台在线，但 Windows 网页全显示离线</h5>
           <div class="pit-row"><b>根因：</b>① 绑完静态 IP 未重启板子仍是旧随机 IP；② 浏览器旧 <code>localStorage</code> 缓存；③ Windows 开着代理或未关 Wi-Fi。</div>
-          <div class="pit-fix"><b>✅ 解法：</b>板子断电重插拿 <code>.101~.104</code> + 控制台点「节点配置 → 恢复默认」+ 关闭 Windows Wi-Fi 和代理软件。</div>
+          <div class="pit-fix"><b>✅ 解法：</b>核对路由器分配的地址，在「节点配置」中逐行修改并保存，关闭 Windows Wi-Fi 和代理软件。</div>
         </div>
       </div>
     </section>

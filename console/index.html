@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Orange Pi 4路无线高清摄像头控制台</title>
+<title>Orange Pi 多路无线高清摄像头控制台</title>
 <style>
   :root {
     --bg: #080b10;
@@ -98,8 +98,24 @@
     background: #05070a;
   }
   #stage.quad {
-    grid-template-columns: 1fr 1fr;
-    grid-template-rows: 1fr 1fr;
+    grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+    grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
+  }
+  #stage[data-count="0"]::after { content: '未选择机位'; margin: auto; color: var(--muted); }
+  #channels { max-height: 76px; overflow: auto; }
+  #channels label { cursor: pointer; color: var(--text); padding: 4px; }
+  #channels input { accent-color: var(--accent); margin: 0; }
+  #channels label:has(:disabled) { opacity: .45; }
+  .tile { container-type: size; }
+  @container (width < 480px) or (height < 230px) {
+    .hud-top .stats, .hud-bottom .tile-actions:first-child { display: none; }
+    .tile .placeholder .ph-msg { display: none; }
+  }
+  #stage[data-count="2"] { grid-template-rows: 1fr; }
+  #stage[data-count="3"] .lead { grid-row: span 2; }
+  @media (orientation: portrait) {
+    #stage[data-count="2"] { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+    #stage[data-count="3"] .lead { grid-row: auto; grid-column: span 2; }
   }
   #stage.single {
     grid-template-columns: 1fr;
@@ -220,6 +236,8 @@
   }
   #modal-mask.open { display: flex; }
   #modal {
+    max-height: 95vh;
+    overflow: auto;
     width: min(680px, 100%);
     background: var(--panel);
     border: 1px solid var(--border);
@@ -235,7 +253,11 @@
     align-items: center;
     margin-bottom: 10px;
   }
-  .cfg-row input[type="text"] { width: 100%; user-select: text; }
+  .cfg-row input[type="text"] { width: 100%; min-width: 0; user-select: text; }
+  @media (max-width: 560px) {
+    .cfg-row { grid-template-columns: 60px 1fr 68px; }
+    .cfg-row [data-k="url"] { grid-row: 2; grid-column: 1 / -1; }
+  }
   .modal-footer {
     display: flex;
     justify-content: space-between;
@@ -274,16 +296,13 @@
 <div id="app">
   <div id="topbar">
     <div class="group">
-      <div class="brand">OrangePi <span>4×Cam</span> 控制台</div>
-      <button id="btn-quad" class="active" title="快捷键 0 或 Esc">四分屏 [0]</button>
-      <button class="cam-switch" data-idx="0" title="快捷键 1">1号 [1]</button>
-      <button class="cam-switch" data-idx="1" title="快捷键 2">2号 [2]</button>
-      <button class="cam-switch" data-idx="2" title="快捷键 3">3号 [3]</button>
-      <button class="cam-switch" data-idx="3" title="快捷键 4">4号 [4]</button>
+      <div class="brand">OrangePi <span>多路监控</span></div>
+      <button id="btn-quad" class="active" title="返回所选分屏（0 或 Esc）">分屏 [0]</button>
+      <div class="group" id="channels" role="group" aria-label="分屏机位"></div>
     </div>
 
     <div class="group">
-      <label class="inline">四分屏档
+      <label class="inline">分屏档
         <select id="quad-profile">
           <option value="720p60">720p 60fps</option>
           <option value="1080p30">1080p 30fps</option>
@@ -313,15 +332,16 @@
 
 <div id="modal-mask">
   <div id="modal">
-    <h2>4 路香橙派节点配置</h2>
+    <h2>香橙派节点配置</h2>
     <div id="cfg-list"></div>
     <div class="hint">
       渲染引擎：<code>fetch + ReadableStream + AbortController + Canvas</code>（0ms 瞬断释放带宽 + 丢旧帧零积压 + 无裁边旋转）。<br>
-      快捷键：<code>1-4</code> 切单路全屏 · <code>0 / Esc</code> 回四分屏 · <code>Space</code> 全屏下互切 1080p60/4K30 · <code>S</code> 抓拍 · <code>H</code> 隐藏浮层 · <code>F</code> 窗口全屏
+      快捷键：<code>1-9</code> 切单路全屏 · <code>0 / Esc</code> 回所选分屏 · <code>Space</code> 全屏下互切 1080p60/4K30 · <code>S</code> 抓拍 · <code>H</code> 隐藏浮层 · <code>F</code> 窗口全屏
     </div>
     <div class="modal-footer">
       <div class="group">
-        <button id="btn-demo-mirror" title="当前只有1台真机时，把2/3/4号位临时指向1号机，预览四分屏效果">单机四分屏演示</button>
+        <button id="add-camera">＋ 添加机位</button>
+        <button id="btn-demo-mirror">单机四分屏演示</button>
         <button id="btn-reset-cfg">恢复默认</button>
       </div>
       <div class="group">
@@ -517,6 +537,7 @@ class LowLatencyMjpegPlayer {
       // AbortError 可能是主动断开或 5 秒看门狗触发：若是后者（running 仍为 true），走 finally 自动重连
       if (err && err.name === 'AbortError' && !this.running) return;
     } finally {
+      if (this.abortCtrl !== ctrl) return; // 旧连接不能清理新连接的定时器
       if (this.stallTimer) {
         clearInterval(this.stallTimer);
         this.stallTimer = null;
@@ -593,13 +614,8 @@ function findHeaderEnd(buf, start, end) {
 let cfg = loadConfig();
 let mode = 'quad';
 let activeIdx = 0;
-const players = [null, null, null, null];
-const runtime = [0, 1, 2, 3].map(() => ({
-  status: null,
-  online: false,
-  rotate: 0,
-  lastErr: '',
-}));
+const players = [];
+const runtime = [];
 
 function loadConfig() {
   try {
@@ -610,7 +626,9 @@ function loadConfig() {
       quadProfile: parsed.quadProfile || DEFAULT_CONFIG.quadProfile,
       singleProfile: parsed.singleProfile || DEFAULT_CONFIG.singleProfile,
       smartSwitch: parsed.smartSwitch !== false,
-      cameras: (parsed.cameras && parsed.cameras.length === 4) ? parsed.cameras : structuredClone(DEFAULT_CONFIG.cameras),
+      cameras: parsed.cameras?.length ? parsed.cameras.map((cam, i) => ({
+        ...cam, selected: cam.selected ?? (!parsed.split || parsed.split.includes(String(i + 1))),
+      })) : structuredClone(DEFAULT_CONFIG.cameras),
     };
   } catch {
     return structuredClone(DEFAULT_CONFIG);
@@ -658,22 +676,43 @@ async function setNodeProfile(idx, profile, rotate = undefined) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }, 3000);
+    if (cfg.cameras[idx] !== cam) return;
     runtime[idx].status = st;
     runtime[idx].online = true;
     runtime[idx].rotate = st.rotate || 0;
     players[idx]?.setRotate(runtime[idx].rotate);
     updateTileHud(idx);
   } catch (e) {
-    runtime[idx].lastErr = e.message;
+    if (cfg.cameras[idx] === cam) runtime[idx].lastErr = e.message;
   }
 }
 
 function buildTiles() {
   players.forEach(p => p?.disconnect());
+  players.length = runtime.length = 0;
+  const channels = document.getElementById('channels');
+  channels.replaceChildren();
   const stage = document.getElementById('stage');
   stage.innerHTML = '';
 
   cfg.cameras.forEach((cam, idx) => {
+    runtime.push({status: null, online: false, rotate: 0, lastErr: ''});
+    const label = document.createElement('label');
+    label.className = 'inline';
+    label.title = cam.name;
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.disabled = !cam.enabled || !cleanUrl(cam.url);
+    check.checked = !check.disabled && cam.selected !== false;
+    check.addEventListener('change', () => {
+      cam.selected = check.checked;
+      check.blur();
+      mode = 'quad';
+      saveConfig();
+      applyViewLayout();
+    });
+    label.append(check, `${idx + 1}号`);
+    channels.append(label);
     const tile = document.createElement('div');
     tile.className = 'tile';
     tile.id = `tile-${idx}`;
@@ -684,7 +723,7 @@ function buildTiles() {
         <div class="ph-msg">${cam.enabled ? '正在连接视频流...' : '未启用（点击右上角“节点配置”接入）'}</div>
       </div>
       <div class="hud-top">
-        <div><span class="dot" id="dot-${idx}"></span><b id="title-${idx}">${cam.name}</b></div>
+        <div><span class="dot" id="dot-${idx}"></span><b id="title-${idx}"></b></div>
         <div class="stats" id="stats-${idx}">--</div>
       </div>
       <div class="hud-bottom">
@@ -694,11 +733,12 @@ function buildTiles() {
         <div class="tile-actions">
           <button data-act="rotate">旋转90°</button>
           <button data-act="snap">抓拍</button>
-          <button data-act="toggle">${mode === 'single' ? '回四分屏 [Esc]' : '全屏此路'}</button>
+          <button data-act="toggle">${mode === 'single' ? '回分屏 [Esc]' : '全屏此路'}</button>
         </div>
       </div>
     `;
 
+    tile.querySelector('b').textContent = cam.name;
     const canvas = tile.querySelector(`#canvas-${idx}`);
     players[idx] = new LowLatencyMjpegPlayer(idx, canvas, tile);
     players[idx].setRotate(runtime[idx].rotate);
@@ -739,59 +779,43 @@ function buildTiles() {
   });
 }
 
+function visibleIndices() {
+  return mode === 'single' ? [activeIdx] : cfg.cameras.flatMap((cam, i) =>
+    cam.enabled && cleanUrl(cam.url) && cam.selected !== false ? [i] : []);
+}
+
+let layoutVersion = 0;
 async function applyViewLayout(triggerProfileSwitch = true) {
+  const version = ++layoutVersion;
+  const visible = visibleIndices();
   const stage = document.getElementById('stage');
   stage.className = mode;
+  stage.dataset.count = visible.length;
+  const cols = Math.ceil(Math.sqrt(visible.length || 1));
+  stage.style.setProperty('--cols', cols);
+  stage.style.setProperty('--rows', Math.ceil((visible.length || 1) / cols));
 
   document.getElementById('btn-quad').classList.toggle('active', mode === 'quad');
-  document.querySelectorAll('.cam-switch').forEach(btn => {
-    const i = Number(btn.dataset.idx);
-    btn.classList.toggle('active', mode === 'single' && activeIdx === i);
-    btn.textContent = `${cfg.cameras[i].name.slice(0, 6)} [${i + 1}]`;
-  });
 
-  if (mode === 'single') {
-    // 1. 0ms 强杀其余 3 路 TCP，立刻清空无线空口占用
-    for (let i = 0; i < 4; i++) {
-      const tile = document.getElementById(`tile-${i}`);
-      tile.classList.toggle('hidden', i !== activeIdx);
-      const tbtn = tile.querySelector('button[data-act="toggle"]');
-      if (tbtn) tbtn.textContent = '回四分屏 [Esc]';
-      if (i !== activeIdx) players[i]?.disconnect();
-    }
-    // 2. 切目标高配档并拉流
-    if (triggerProfileSwitch && cfg.smartSwitch && cfg.cameras[activeIdx].enabled) {
-      await setNodeProfile(activeIdx, cfg.singleProfile);
-    }
-    if (cfg.cameras[activeIdx].enabled) {
-      players[activeIdx]?.connect(cfg.cameras[activeIdx].url);
-    }
-  } else {
-    const uniqueUrls = new Set();
-    if (triggerProfileSwitch && cfg.smartSwitch) {
-      const tasks = [];
-      for (let i = 0; i < 4; i++) {
-        const u = cleanUrl(cfg.cameras[i].url);
-        if (cfg.cameras[i].enabled && u && !uniqueUrls.has(u)) {
-          uniqueUrls.add(u);
-          tasks.push(setNodeProfile(i, cfg.quadProfile));
-        }
-      }
-      await Promise.allSettled(tasks);
-    }
-    for (let i = 0; i < 4; i++) {
-      const tile = document.getElementById(`tile-${i}`);
-      tile.classList.remove('hidden');
-      const tbtn = tile.querySelector('button[data-act="toggle"]');
-      if (tbtn) tbtn.textContent = '全屏此路';
-      if (cfg.cameras[i].enabled) players[i]?.connect(cfg.cameras[i].url);
-      else players[i]?.disconnect();
-    }
+  cfg.cameras.forEach((cam, i) => {
+    const tile = document.getElementById(`tile-${i}`);
+    tile.classList.toggle('hidden', !visible.includes(i));
+    tile.classList.toggle('lead', i === visible[0]);
+    tile.querySelector('[data-act="toggle"]').textContent = mode === 'single' ? '回分屏 [Esc]' : '全屏此路';
+    if (!visible.includes(i) || !cam.enabled) players[i].disconnect();
+  });
+  const selected = visible.filter(i => cfg.cameras[i].enabled && cleanUrl(cfg.cameras[i].url));
+  if (triggerProfileSwitch && cfg.smartSwitch) {
+    const profile = visible.length === 1 ? cfg.singleProfile : cfg.quadProfile;
+    const nodes = new Map(selected.map(i => [cleanUrl(cfg.cameras[i].url), i]));
+    await Promise.allSettled(Array.from(nodes.values(), i => setNodeProfile(i, profile)));
   }
+  if (version !== layoutVersion) return;
+  selected.forEach(i => players[i].connect(cfg.cameras[i].url));
 }
 
 async function switchToSingle(idx) {
-  if (!cfg.cameras[idx].enabled) {
+  if (!cfg.cameras[idx]?.enabled || !cleanUrl(cfg.cameras[idx].url)) {
     showToast(`CAM ${idx + 1} 未启用，请先在“节点配置”中填写 IP 并启用`);
     return;
   }
@@ -803,7 +827,6 @@ async function switchToSingle(idx) {
 
 async function switchToQuad() {
   mode = 'quad';
-  showToast(`切换四分屏${cfg.smartSwitch ? ' → ' + cfg.quadProfile : ''}`);
   await applyViewLayout(true);
 }
 
@@ -867,8 +890,9 @@ function updateTileHud(idx) {
 }
 
 async function pollStatuses() {
+  const cameras = cfg.cameras;
   const seenMbpsByUrl = new Map();
-  await Promise.all(cfg.cameras.map(async (cam, idx) => {
+  await Promise.all(cameras.map(async (cam, idx) => {
     const u = cleanUrl(cam.url);
     if (!cam.enabled || !u) {
       runtime[idx].online = false;
@@ -878,39 +902,51 @@ async function pollStatuses() {
     }
     try {
       const st = await fetchJson(`${u}/status`, {}, 1500);
+      if (cameras !== cfg.cameras) return;
       runtime[idx].status = st;
       runtime[idx].online = true;
       runtime[idx].rotate = st.rotate || 0;
-      const shouldBeOpen = (mode === 'quad') || (mode === 'single' && activeIdx === idx);
+      const shouldBeOpen = visibleIndices().includes(idx);
       if (shouldBeOpen && st.clients > 0) {
         seenMbpsByUrl.set(u, st.bitrate_mbps || 0);
       }
     } catch {
+      if (cameras !== cfg.cameras) return;
       runtime[idx].online = false;
     }
     updateTileHud(idx);
   }));
 
+  if (cameras !== cfg.cameras) return;
   let total = 0;
   seenMbpsByUrl.forEach(v => total += v);
   document.getElementById('total-mbps').textContent = total.toFixed(1);
 }
 
-function openConfigModal() {
+function openConfigModal(cameras = cfg.cameras) {
   const list = document.getElementById('cfg-list');
+  delete list.dataset.demo;
   list.innerHTML = '';
-  cfg.cameras.forEach((cam, idx) => {
+  cameras.forEach(addCameraRow);
+  document.getElementById('modal-mask').classList.add('open');
+}
+
+function addCameraRow(cam) {
+    const list = document.getElementById('cfg-list');
+    const idx = list.children.length;
     const row = document.createElement('div');
     row.className = 'cfg-row';
     row.innerHTML = `
       <div><b>CAM ${idx + 1}</b></div>
-      <input type="text" data-k="name" data-i="${idx}" value="${cam.name}">
-      <input type="text" data-k="url" data-i="${idx}" value="${cam.url}" placeholder="http://192.168.x.x:8081">
+      <input type="text" data-k="name" data-i="${idx}">
+      <input type="text" data-k="url" data-i="${idx}" placeholder="http://192.168.x.x:8081">
       <label class="inline"><input type="checkbox" data-k="enabled" data-i="${idx}" ${cam.enabled ? 'checked' : ''}> 启用</label>
     `;
+    row.querySelector('[data-k="name"]').value = cam.name;
+    row.querySelector('[data-k="url"]').value = cam.url;
+    row.dataset.selected = String(cam.selected !== false);
     list.appendChild(row);
-  });
-  document.getElementById('modal-mask').classList.add('open');
+    return row;
 }
 
 function closeConfigModal() {
@@ -918,6 +954,10 @@ function closeConfigModal() {
 }
 
 function bindEvents() {
+  document.getElementById('add-camera').addEventListener('click', () => {
+    const n = document.getElementById('cfg-list').children.length + 1;
+    addCameraRow({name: `CAM ${n}`, url: '', enabled: true}).querySelector('[data-k="url"]').focus();
+  });
   document.getElementById('quad-profile').value = cfg.quadProfile;
   document.getElementById('single-profile').value = cfg.singleProfile;
   document.getElementById('smart-switch').checked = cfg.smartSwitch;
@@ -925,12 +965,12 @@ function bindEvents() {
   document.getElementById('quad-profile').addEventListener('change', async (e) => {
     cfg.quadProfile = e.target.value;
     saveConfig();
-    if (mode === 'quad' && cfg.smartSwitch) await applyViewLayout(true);
+    if (visibleIndices().length > 1 && cfg.smartSwitch) await applyViewLayout(true);
   });
   document.getElementById('single-profile').addEventListener('change', async (e) => {
     cfg.singleProfile = e.target.value;
     saveConfig();
-    if (mode === 'single' && cfg.smartSwitch) await applyViewLayout(true);
+    if (visibleIndices().length === 1 && cfg.smartSwitch) await applyViewLayout(true);
   });
   document.getElementById('smart-switch').addEventListener('change', (e) => {
     cfg.smartSwitch = e.target.checked;
@@ -939,9 +979,6 @@ function bindEvents() {
   });
 
   document.getElementById('btn-quad').addEventListener('click', switchToQuad);
-  document.querySelectorAll('.cam-switch').forEach(btn => {
-    btn.addEventListener('click', () => switchToSingle(Number(btn.dataset.idx)));
-  });
 
   document.getElementById('btn-hud').addEventListener('click', () => {
     document.body.classList.toggle('hide-hud');
@@ -954,13 +991,18 @@ function bindEvents() {
     else document.exitFullscreen?.();
   });
 
-  document.getElementById('btn-cfg').addEventListener('click', openConfigModal);
+  document.getElementById('btn-cfg').addEventListener('click', () => openConfigModal());
   document.getElementById('btn-cancel-cfg').addEventListener('click', closeConfigModal);
   document.getElementById('modal-mask').addEventListener('click', (e) => {
     if (e.target.id === 'modal-mask') closeConfigModal();
   });
 
   document.getElementById('btn-demo-mirror').addEventListener('click', () => {
+    const list = document.getElementById('cfg-list');
+    list.dataset.demo = 'true';
+    while (list.children.length < 4) {
+      addCameraRow({name: `CAM ${list.children.length + 1}`, url: '', enabled: true});
+    }
     const base = document.querySelector('#cfg-list input[data-k="url"][data-i="0"]').value.trim();
     for (let i = 1; i < 4; i++) {
       document.querySelector(`#cfg-list input[data-k="url"][data-i="${i}"]`).value = base;
@@ -970,20 +1012,18 @@ function bindEvents() {
   });
 
   document.getElementById('btn-reset-cfg').addEventListener('click', () => {
-    cfg = structuredClone(DEFAULT_CONFIG);
-    saveConfig();
-    openConfigModal();
-    showToast('已恢复默认配置');
+    openConfigModal(DEFAULT_CONFIG.cameras);
   });
 
   document.getElementById('btn-save-cfg').addEventListener('click', async () => {
-    for (let i = 0; i < 4; i++) {
-      cfg.cameras[i] = {
-        name: document.querySelector(`#cfg-list input[data-k="name"][data-i="${i}"]`).value.trim() || `CAM ${i + 1}`,
-        url: cleanUrl(document.querySelector(`#cfg-list input[data-k="url"][data-i="${i}"]`).value),
-        enabled: document.querySelector(`#cfg-list input[data-k="enabled"][data-i="${i}"]`).checked,
-      };
-    }
+    const list = document.getElementById('cfg-list');
+    cfg.cameras = Array.from(list.children, (row, i) => ({
+      name: row.querySelector('[data-k="name"]').value.trim() || `CAM ${i + 1}`,
+      url: cleanUrl(row.querySelector('[data-k="url"]').value),
+      enabled: row.querySelector('[data-k="enabled"]').checked,
+      selected: list.dataset.demo ? i < 4 : row.dataset.selected === 'true',
+    }));
+    mode = 'quad';
     saveConfig();
     closeConfigModal();
     buildTiles();
@@ -1003,23 +1043,23 @@ function bindEvents() {
     }
     if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
 
-    if (e.key >= '1' && e.key <= '4') {
+    if (/^[1-9]$/.test(e.key)) {
       await switchToSingle(Number(e.key) - 1);
     } else if (e.key === '0' || e.key === 'Escape') {
       await switchToQuad();
-    } else if (e.key === ' ' && mode === 'single') {
+    } else if (e.key === ' ' && visibleIndices().length === 1) {
       e.preventDefault();
-      const cur = runtime[activeIdx].status?.profile;
+      const [idx] = visibleIndices();
+      const cur = runtime[idx].status?.profile;
       const next = cur === '4k30' ? '1080p60' : '4k30';
       showToast(`快捷互切：${next}`);
-      await setNodeProfile(activeIdx, next);
+      await setNodeProfile(idx, next);
     } else if (e.key.toLowerCase() === 'h') {
       document.getElementById('btn-hud').click();
     } else if (e.key.toLowerCase() === 'f') {
       document.getElementById('btn-fs').click();
     } else if (e.key.toLowerCase() === 's') {
-      if (mode === 'single') takeSnapshot(activeIdx);
-      else cfg.cameras.forEach((c, i) => { if (c.enabled) takeSnapshot(i); });
+      visibleIndices().forEach(takeSnapshot);
     }
   });
 }

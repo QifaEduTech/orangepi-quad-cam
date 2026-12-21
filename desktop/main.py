@@ -5,7 +5,7 @@ Orange Pi 4 路无线高清摄像头 — 原生桌面监控端（PySide6 / Qt6�
 - 真原生桌面渲染（非 Electron），底层使用 Qt 编译版 libjpeg-turbo 解码，CPU/内存开销远低于浏览器
 - 独立原生 Socket 拉流 + O(1) Content-Length 精准拆帧 + 切单路 0ms 强断其余 3 路 TCP
 - 永远只保留最新一帧（零积压低延迟）+ 5 秒无帧自动重连看门狗
-- 2×2 四分屏 ↔ 单路全屏智能联动切档（720p60 / 1080p60 / 4k30）
+- 自选机位分屏 ↔ 单路全屏智能联动切档（720p60 / 1080p60 / 4k30）
 - 原生零 CPU 无损录像落盘（检测到 ffmpeg 自动封装 MKV；无 ffmpeg 自动直存标准 .mjpg 流）
 - 全离线零依赖，支持 Windows / macOS / Linux，复用香橙派 :8081 同一套 HTTP API
 """
@@ -17,6 +17,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import math
 import threading
 import time
 import urllib.request
@@ -39,6 +40,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -73,7 +75,9 @@ def load_config() -> dict:
     try:
         if CONFIG_FILE.exists():
             data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-            if isinstance(data.get("cameras"), list) and len(data["cameras"]) == 4:
+            if isinstance(data.get("cameras"), list) and data["cameras"]:
+                for i, cam in enumerate(data["cameras"]):
+                    cam.setdefault("selected", not data.get("split") or str(i + 1) in data["split"])
                 return {
                     "quad_profile": data.get("quad_profile", DEFAULT_CONFIG["quad_profile"]),
                     "single_profile": data.get("single_profile", DEFAULT_CONFIG["single_profile"]),
@@ -531,12 +535,12 @@ class CameraTile(QWidget):
 
 
 class ConfigDialog(QDialog):
-    """4 路节点配置对话框。"""
+    """节点配置对话框。"""
 
     def __init__(self, cfg: dict, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("4 路香橙派节点配置")
-        self.resize(620, 260)
+        self.setWindowTitle("香橙派节点配置")
+        self.resize(680, 380)
         self.setStyleSheet(
             """
             QDialog { background: #11161f; color: #e6edf3; }
@@ -549,23 +553,23 @@ class ConfigDialog(QDialog):
         )
 
         lay = QVBoxLayout(self)
-        grid = QGridLayout()
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        content = QWidget()
+        content.setStyleSheet('background: #11161f;')
+        self.scroll.setWidget(content)
+        self.grid = QGridLayout(content)
+        self.grid.setAlignment(Qt.AlignTop)
+        self.grid.setColumnStretch(2, 2)
+        lay.addWidget(self.scroll)
         self.rows = []
-        for i, cam in enumerate(cfg["cameras"]):
-            lbl = QLabel(f"<b>CAM {i + 1}</b>")
-            ed_name = QLineEdit(cam["name"])
-            ed_url = QLineEdit(cam["url"])
-            chk = QCheckBox("启用")
-            chk.setChecked(bool(cam.get("enabled", True)))
-            grid.addWidget(lbl, i, 0)
-            grid.addWidget(ed_name, i, 1)
-            grid.addWidget(ed_url, i, 2)
-            grid.addWidget(chk, i, 3)
-            self.rows.append((ed_name, ed_url, chk))
-        grid.setColumnStretch(2, 2)
-        lay.addLayout(grid)
+        for cam in cfg["cameras"]:
+            self._add_row(cam)
 
         btn_bar = QHBoxLayout()
+        add = QPushButton("＋ 添加机位")
+        add.clicked.connect(lambda: self._add_row())
+        btn_bar.addWidget(add)
         btn_reset = QPushButton("恢复默认 (.5 / .7 / .6 / .3)")
         btn_reset.clicked.connect(self._reset_defaults)
         btn_bar.addWidget(btn_reset)
@@ -577,8 +581,24 @@ class ConfigDialog(QDialog):
         btn_bar.addWidget(box)
         lay.addLayout(btn_bar)
 
+    def _add_row(self, cam=None):
+        i = len(self.rows)
+        name = QLineEdit(cam['name'] if cam else f'CAM {i + 1}')
+        url = QLineEdit(cam['url'] if cam else '')
+        url.setPlaceholderText('http://192.168.x.x:8081')
+        enabled = QCheckBox('启用')
+        enabled.setChecked(cam is None or cam.get('enabled', True))
+        for col, widget in enumerate((QLabel(f'CAM {i + 1}'), name, url, enabled)):
+            self.grid.addWidget(widget, i, col)
+        self.rows.append((name, url, enabled))
+        if cam is None:
+            url.setFocus()
+            QTimer.singleShot(0, self, lambda: self.scroll.ensureWidgetVisible(url))
+
     def _reset_defaults(self):
         for i, cam in enumerate(DEFAULT_CONFIG["cameras"]):
+            if i >= len(self.rows):
+                self._add_row(cam)
             ed_name, ed_url, chk = self.rows[i]
             ed_name.setText(cam["name"])
             ed_url.setText(cam["url"])
@@ -600,19 +620,15 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Orange Pi 4路无线高清监控 · 原生桌面端")
+        self.setWindowTitle("Orange Pi 多路无线高清监控 · 原生桌面端")
         self.resize(1380, 840)
         self.cfg = load_config()
         self.mode = "quad"   # 'quad' | 'single'
         self.active_idx = 0
         self.hud_visible = True
-        self.node_status = [None, None, None, None]
-        self.node_rotate = [0, 0, 0, 0]
-
-        self.workers = [StreamWorker(i) for i in range(4)]
-        for w in self.workers:
-            w.frame_ready.connect(self._on_frame)
-            w.connection_changed.connect(self._on_conn_changed)
+        self.node_status = []
+        self.node_rotate = []
+        self.workers = []
 
         self.status_fetched.connect(self._on_status_fetched)
 
@@ -629,6 +645,7 @@ class MainWindow(QMainWindow):
             """
             QMainWindow, QWidget#root { background: #080b10; color: #e6edf3; }
             QWidget#topbar { background: #11161f; border-bottom: 1px solid #263142; }
+            QWidget#topbar QPushButton { padding: 5px 6px; }
             QPushButton {
                 background: #18202c; color: #e6edf3; border: 1px solid #2a374b;
                 border-radius: 6px; padding: 5px 10px; font-size: 12px;
@@ -654,23 +671,28 @@ class MainWindow(QMainWindow):
         tb.setContentsMargins(10, 7, 10, 7)
         tb.setSpacing(6)
 
-        brand = QLabel("<b>OrangePi <span style='color:#3b82f6'>4×Cam</span> 原生端</b>")
+        brand = QLabel("<b>OrangePi 多路监控</b>")
         tb.addWidget(brand)
 
-        self.btn_quad = QPushButton("四分屏 [0]")
+        self.btn_quad = QPushButton("分屏 [0]")
         self.btn_quad.clicked.connect(self.switch_to_quad)
         tb.addWidget(self.btn_quad)
-
         self.cam_btns = []
-        for i in range(4):
-            b = QPushButton(f"{i + 1}号 [{i + 1}]")
-            b.clicked.connect(lambda _=False, idx=i: self.switch_to_single(idx))
-            self.cam_btns.append(b)
-            tb.addWidget(b)
+        strip = QScrollArea()
+        strip.setWidgetResizable(True)
+        strip.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        strip.setFixedHeight(46)
+        strip.setMinimumWidth(150)
+        strip.setStyleSheet('QScrollArea {border: none;} QScrollBar:horizontal {height: 9px;}')
+        content = QWidget()
+        content.setStyleSheet('background: #11161f;')
+        strip.setWidget(content)
+        self.channels = QHBoxLayout(content)
+        self.channels.setContentsMargins(0, 0, 0, 0)
+        self.channels.setAlignment(Qt.AlignLeft)
+        tb.addWidget(strip, 1)
 
-        tb.addStretch(1)
-
-        tb.addWidget(QLabel("四分屏档"))
+        tb.addWidget(QLabel("分屏档"))
         self.cmb_quad = QComboBox()
         self.cmb_quad.addItems(["720p60", "1080p30", "1440p30"])
         self.cmb_quad.setCurrentText(self.cfg["quad_profile"])
@@ -707,14 +729,29 @@ class MainWindow(QMainWindow):
 
         vbox.addWidget(self.topbar)
 
-        # 2×2 画面网格
+        # 由当前分屏组合决定网格位置
         self.stage = QWidget()
         self.grid = QGridLayout(self.stage)
         self.grid.setContentsMargins(6, 6, 6, 6)
         self.grid.setSpacing(6)
 
         self.tiles = []
-        for i in range(4):
+        self._add_channels()
+        vbox.addWidget(self.stage, 1)
+
+    def _add_channels(self):
+        for i in range(len(self.tiles), len(self.cfg['cameras'])):
+            self.node_status.append(None)
+            self.node_rotate.append(0)
+            worker = StreamWorker(i)
+            worker.frame_ready.connect(self._on_frame)
+            worker.connection_changed.connect(self._on_conn_changed)
+            self.workers.append(worker)
+            btn = QCheckBox(f'{i + 1}号')
+            btn.setFocusPolicy(Qt.NoFocus)
+            btn.clicked.connect(lambda checked, idx=i: self._select_channel(idx, checked))
+            self.cam_btns.append(btn)
+            self.channels.addWidget(btn)
             tile = CameraTile(i, self.cfg["cameras"][i]["name"])
             tile.request_toggle_view.connect(self._on_tile_toggle)
             tile.request_profile.connect(self._on_tile_profile)
@@ -722,9 +759,7 @@ class MainWindow(QMainWindow):
             tile.request_snapshot.connect(self._on_tile_snapshot)
             tile.request_record.connect(self._on_tile_record)
             self.tiles.append(tile)
-            self.grid.addWidget(tile, i // 2, i % 2)
-
-        vbox.addWidget(self.stage, 1)
+            tile.setParent(self.stage)
 
     def _set_btn_active(self, btn: QPushButton, active: bool):
         btn.setProperty("active", "true" if active else "false")
@@ -751,48 +786,75 @@ class MainWindow(QMainWindow):
 
         threading.Thread(target=_job, daemon=True).start()
 
+    def _select_channel(self, index, checked):
+        self.cfg['cameras'][index]['selected'] = checked
+        save_config(self.cfg)
+        self.switch_to_quad()
+
+    def _visible_indices(self):
+        if self.mode == "single":
+            return [self.active_idx]
+        return [i for i, cam in enumerate(self.cfg['cameras'])
+                if cam['enabled'] and cam['url'] and cam.get('selected', True)]
+
     def _apply_layout(self, trigger_profile: bool = True):
         self._set_btn_active(self.btn_quad, self.mode == "quad")
         for i, btn in enumerate(self.cam_btns):
-            self._set_btn_active(btn, self.mode == "single" and self.active_idx == i)
-            btn.setText(f"{self.cfg['cameras'][i]['name'][:6]} [{i + 1}]")
+            cam = self.cfg['cameras'][i]
+            btn.setEnabled(bool(cam['enabled'] and cam['url']))
+            btn.setChecked(btn.isEnabled() and cam.get('selected', True))
+            btn.setToolTip(cam['name'] + '（隐藏机位将停止录像）')
+            self.tiles[i].canvas.title = cam['name']
             self.tiles[i].lbl_title.setText(f"<b>{self.cfg['cameras'][i]['name']}</b>")
 
-        if self.mode == "single":
-            self.grid.setContentsMargins(0, 0, 0, 0)
-            for i in range(4):
-                is_active = (i == self.active_idx)
-                self.tiles[i].setVisible(is_active)
-                self.tiles[i].btn_view.setText("回四分屏 [Esc]")
-                if not is_active:
-                    self.workers[i].stop()
-            cam = self.cfg["cameras"][self.active_idx]
-            if cam["enabled"] and cam["url"]:
-                if trigger_profile and self.cfg["smart_switch"]:
-                    self._post_profile_async(self.active_idx, profile=self.cfg["single_profile"])
-                self.workers[self.active_idx].start(cam["url"])
-        else:
-            self.grid.setContentsMargins(6, 6, 6, 6)
-            seen = set()
-            for i in range(4):
-                cam = self.cfg["cameras"][i]
-                self.tiles[i].setVisible(True)
-                self.tiles[i].btn_view.setText("全屏此路")
-                if cam["enabled"] and cam["url"]:
-                    if trigger_profile and self.cfg["smart_switch"] and cam["url"] not in seen:
-                        seen.add(cam["url"])
-                        self._post_profile_async(i, profile=self.cfg["quad_profile"])
-                    self.workers[i].start(cam["url"])
-                else:
-                    self.workers[i].stop()
-                    self.tiles[i].canvas.clear_frame("未启用（点右上角“节点配置”接入）")
+        visible = self._visible_indices()
+        single = self.mode == "single"
+        margin = 0 if single else 6
+        self.grid.setContentsMargins(margin, margin, margin, margin)
+        for i, tile in enumerate(self.tiles):
+            self.grid.removeWidget(tile)
+            if i not in visible:
+                tile.hide()
+                self.workers[i].stop()
+
+        cols = math.ceil(math.sqrt(len(visible) or 1))
+        rows = math.ceil(len(visible) / cols)
+        for col in range(max(cols, self.grid.columnCount())):
+            self.grid.setColumnStretch(col, int(col < cols))
+        for row in range(max(rows, self.grid.rowCount())):
+            self.grid.setRowStretch(row, int(row < rows))
+        seen = set()
+        profile = self.cfg["single_profile" if len(visible) == 1 else "quad_profile"]
+        for pos, i in enumerate(visible):
+            tile = self.tiles[i]
+            if len(visible) == 3:
+                row, col, span = ((0, 0, 2), (0, 1, 1), (1, 1, 1))[pos]
+            else:
+                row, col, span = pos // cols, pos % cols, 1
+            for button in tile.profile_btns.values():
+                button.setVisible(cols <= 2)
+            tile.lbl_stats.setVisible(cols <= 2)
+            tile.set_hud_visible(self.hud_visible)
+            self.grid.addWidget(tile, row, col, span, 1)
+            tile.show()
+            tile.btn_view.setText("回分屏 [Esc]" if single else "全屏此路")
+            cam = self.cfg["cameras"][i]
+            if not cam["enabled"] or not cam["url"]:
+                self.workers[i].stop()
+                tile.canvas.clear_frame("未启用（点右上角“节点配置”接入）")
+                continue
+            if trigger_profile and self.cfg["smart_switch"] and cam["url"] not in seen:
+                seen.add(cam["url"])
+                self._post_profile_async(i, profile=profile)
+            self.workers[i].start(cam["url"])
+        self._refresh_total_mbps()
 
     def switch_to_quad(self):
         self.mode = "quad"
         self._apply_layout(trigger_profile=True)
 
     def switch_to_single(self, idx: int):
-        if not self.cfg["cameras"][idx]["enabled"]:
+        if idx >= len(self.tiles) or not self.cfg["cameras"][idx]["enabled"] or not self.cfg['cameras'][idx]['url']:
             self.statusBar().showMessage(f"CAM {idx + 1} 未启用，请在“节点配置”中开启", 2500)
             return
         self.mode = "single"
@@ -845,13 +907,13 @@ class MainWindow(QMainWindow):
     def _on_quad_profile_changed(self, text: str):
         self.cfg["quad_profile"] = text
         save_config(self.cfg)
-        if self.mode == "quad" and self.cfg["smart_switch"]:
+        if len(self._visible_indices()) > 1 and self.cfg["smart_switch"]:
             self._apply_layout(trigger_profile=True)
 
     def _on_single_profile_changed(self, text: str):
         self.cfg["single_profile"] = text
         save_config(self.cfg)
-        if self.mode == "single" and self.cfg["smart_switch"]:
+        if len(self._visible_indices()) == 1 and self.cfg["smart_switch"]:
             self._apply_layout(trigger_profile=True)
 
     def _on_smart_toggled(self, checked: bool):
@@ -874,7 +936,12 @@ class MainWindow(QMainWindow):
     def open_config_dialog(self):
         dlg = ConfigDialog(self.cfg, self)
         if dlg.exec() == QDialog.Accepted:
-            self.cfg["cameras"] = dlg.get_cameras()
+            cameras = dlg.get_cameras()
+            for old, cam in zip(self.cfg['cameras'], cameras):
+                cam['selected'] = old.get('selected', True)
+            self.cfg["cameras"] = cameras
+            self.mode = 'quad'
+            self._add_channels()
             save_config(self.cfg)
             self._apply_layout(trigger_profile=True)
             self._poll_all_status()
@@ -948,47 +1015,40 @@ class MainWindow(QMainWindow):
 
     def _refresh_total_mbps(self):
         seen = {}
-        for i, cam in enumerate(self.cfg["cameras"]):
+        for i in self._visible_indices():
+            cam = self.cfg["cameras"][i]
             st = self.node_status[i]
             u = clean_url(cam.get("url", ""))
-            should_open = (self.mode == "quad") or (self.mode == "single" and self.active_idx == i)
-            if should_open and st and st.get("clients", 0) > 0 and u:
+            if cam["enabled"] and st and st.get("clients", 0) > 0 and u:
                 seen[u] = float(st.get("bitrate_mbps", 0) or 0)
         total = sum(seen.values())
         self.lbl_total_mbps.setText(f"总带宽 <b>{total:.1f}</b> Mbps")
 
     def keyPressEvent(self, event):
         key = event.key()
-        if Qt.Key_1 <= key <= Qt.Key_4:
+        if Qt.Key_1 <= key <= Qt.Key_9:
             self.switch_to_single(key - Qt.Key_1)
         elif key in (Qt.Key_0, Qt.Key_Escape):
             if self.isFullScreen() and self.mode == "quad":
                 self.toggle_fullscreen()
             else:
                 self.switch_to_quad()
-        elif key == Qt.Key_Space and self.mode == "single":
-            st = self.node_status[self.active_idx]
+        elif key == Qt.Key_Space and len(self._visible_indices()) == 1:
+            idx = self._visible_indices()[0]
+            st = self.node_status[idx]
             cur = st.get("profile") if st else ""
             nxt = "1080p60" if cur == "4k30" else "4k30"
-            self._on_tile_profile(self.active_idx, nxt)
+            self._on_tile_profile(idx, nxt)
         elif key == Qt.Key_H:
             self.toggle_hud()
         elif key == Qt.Key_F:
             self.toggle_fullscreen()
-        elif key == Qt.Key_S:
-            if self.mode == "single":
-                self._on_tile_snapshot(self.active_idx)
-            else:
-                for i, c in enumerate(self.cfg["cameras"]):
-                    if c["enabled"]:
-                        self._on_tile_snapshot(i)
-        elif key == Qt.Key_R:
-            if self.mode == "single":
-                self._on_tile_record(self.active_idx)
-            else:
-                for i, c in enumerate(self.cfg["cameras"]):
-                    if c["enabled"]:
-                        self._on_tile_record(i)
+        elif key in (Qt.Key_S, Qt.Key_R):
+            action = self._on_tile_snapshot if key == Qt.Key_S else self._on_tile_record
+            for i in self._visible_indices():
+                cam = self.cfg["cameras"][i]
+                if cam["enabled"] and cam["url"]:
+                    action(i)
         else:
             super().keyPressEvent(event)
 
