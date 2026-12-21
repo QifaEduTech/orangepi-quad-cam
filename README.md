@@ -22,9 +22,9 @@ flowchart LR
 
 ### 核心亮点（为什么这套方案很稳、很清晰）
 1. **榨干香橙派而不发热**：采用**方案 A（零拷贝原生 MJPEG 直出）**，直接转发摄像头硬件编码画面，即使跑 **4K@30fps（187 Mbps）** 香橙派 CPU 占用也仅 **6.4%、温度 ~42°C**。
-2. **四分屏与单路满血智能切换**：
+2. **自选分屏与单路智能切换**（以四台设备为例）：
    - **2×2 四分屏**：默认 `720p@60fps`（单路约 30 Mbps，4 路并发轻松跑在 5GHz Wi-Fi 6 舒适区）。
-   - **切单路全屏（点画面或按 `1`~`4`）**：前端 **0ms 强杀其余 3 路 TCP** 立刻释放全部无线带宽，自动把主画面切到 **`1080p@60fps`**（按 `Space` 可一键切 **`4K@30fps`**）。
+   - **点击画面或按 `1`~`9`**：临时放大单路并断开其他视频流。开启智能切档时默认切至 `1080p60`，按 `Esc` 返回所选组合。
 3. **不积压延迟、不怕跑久卡死**：
    - 后端有 **`TIOCOUTQ` 内核队列防缓冲膨胀**（队列压超 1 帧自动跳旧帧，实测将发送积压直降 28 倍）+ **4.5 秒防假死看门狗** + **单线程独占 `ffmpeg` 生命周期**（彻底杜绝切档产生孤儿进程）。
    - 前端采用 `fetch + ReadableStream + AbortController + Canvas`（解码忙自动丢旧帧、5 秒断流自动重连、90°/270° 旋转无裁边）。
@@ -38,7 +38,8 @@ flowchart LR
    *(注意：正式使用时请关掉附近曾连过的手机热点，避免抢连。)*
 2. **接电脑**：用一根网线把 **Windows 电脑直连华为路由器任意网口**，并**关掉 Windows 的 Wi-Fi**（以及代理软件）。
 3. **开大屏**：把整个 [console](console/) 文件夹拷到 Windows 桌面，双击 **`启动四分屏监控.bat`**！
-   - `1`~`4` 或点击画面：单路全屏 · `0` / `Esc`：回四分屏 · `Space`：全屏下互切 `1080p60 / 4k30` · `H`：藏浮层 · `F`：全屏 · `S`：抓拍。
+   - 网页和桌面端均可直接勾选顶部机位编号，自动排布并记住选择。通过「节点配置 → 添加机位」填写新节点地址并保存，即可继续接入第 5 路及更多机位。
+   - `1`~`9` 或点击画面：单路全屏 · `0` / `Esc`：回所选分屏 · `Space`：全屏下互切 `1080p60 / 4k30` · `H`：藏浮层 · `F`：全屏 · `S`：抓拍当前可见机位。
 
 ---
 
@@ -51,7 +52,7 @@ flowchart LR
 | **硬件清单** | [docs/02-hardware-bom.md](docs/02-hardware-bom.md) | 路由器/香橙派/摄像头/供电/网线采购规格与 4 台现役设备资产表 |
 | **路由配置** | [docs/03-router-setup-huawei.md](docs/03-router-setup-huawei.md) | 华为 Wi-Fi 7 路由器一步步配置 SOP（离线路由、WPA2、信道 149、静态 IP 表） |
 | **板端运维** | [docs/04-orangepi-setup-sop.md](docs/04-orangepi-setup-sop.md) | 香橙派一键刷机、3 个自启服务说明、HTTP API 接口与一键回滚原系统 |
-| **观看手册** | [docs/05-windows-console-guide.md](docs/05-windows-console-guide.md) | Windows 控制台部署、快捷键、缓存清理、单机四分屏演示用法 |
+| **观看手册** | [网页控制台](docs/05-windows-console-guide.md) · [原生桌面端](desktop/README.md) | 自选分屏、添加机位、快捷键与录像注意事项 |
 | **排障宝典** | [docs/06-troubleshooting-and-lessons.md](docs/06-troubleshooting-and-lessons.md) | 本次亲历的 **8 个真实坑位**（现象 → 根因 → 一招解决），防止任何返工 |
 | **板端代码** | [node/](node/) | `cam_server.py`、`tune_performance.sh`、`setup_wifi.sh`、`rollback_shache.sh`、`orangepi-cam.service` |
 | **网页控制台** | [console/](console/) | `index.html`、`启动四分屏监控.bat`（零安装，整目录拷去 Windows 双击即用） |
